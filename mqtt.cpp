@@ -1,6 +1,6 @@
 //==============================================================
 // SNMP_FOR_DC_UPS
-// Release : R11.2
+// Release : R11.3
 // File    : mqtt.cpp
 //==============================================================
 // Реализация MQTT-клиента (PubSubClient, MQTT 3.1.1, TCP 1883).
@@ -211,6 +211,7 @@ static String mqBuildStatusJson() {
     j += "\"state\":\"" + String(upsStateName(st.state)) + "\",";
     j += "\"state_code\":" + String((int)st.state) + ",";
     j += "\"battery_v\":" + String(st.batteryVolts, 3) + ",";
+    j += "\"battery_a\":" + String(st.batteryCurrentA, 2) + ",";
     j += "\"input_v\":"   + String(st.inputVolts, 3) + ",";
     j += "\"input_present\":"    + String(st.inputPresent ? "true" : "false") + ",";
     j += "\"battery_low\":"      + String(st.batteryLow ? "true" : "false") + ",";
@@ -292,8 +293,8 @@ static bool mqPublish(const String &topic, const String &payload, bool retain) {
 // user/pass передаём только если логин задан (иначе — анонимно).
 // LWT: retained "offline" в <base>/availability.
 //--------------------------------------------------------------
-static bool mqConnect() {
-    if (!s_cfg.mqEnable) return false;
+static bool mqConnect(bool force = false) {
+    if (!force && !s_cfg.mqEnable) return false;
     if (s_cfg.mqHost.length() == 0) return false;
 
     // Таймаут TCP-connect (секунды) — чтобы не подвешивать loop().
@@ -509,7 +510,7 @@ void mqttNotify(uint16_t bit, const String &msg) {
 //--------------------------------------------------------------
 bool mqttSendTest() {
     if (!s_inited) return false;
-    if (!s_cfg.mqEnable || s_cfg.mqHost.length() == 0) return false;
+    if (s_cfg.mqHost.length() == 0) return false;
 
     // Тест всегда начинает с чистого соединения — так проверяются
     // именно те настройки, что сейчас введены в дашборде.
@@ -522,14 +523,24 @@ bool mqttSendTest() {
     }
     s_online = false;
 
-    // mqConnect() сам публикует availability=online и status,
-    // поэтому отдельная публикация статуса здесь не нужна
-    // (R11.2: убран дубль status при нажатии кнопки теста).
-    if (!mqConnect()) return false;
+    // mqConnect(true) игнорирует флаг mqEnable, позволяя провести
+    // тест даже при выключенной публикации, и сам публикует
+    // availability=online и status (R11.2: без дубля status).
+    if (!mqConnect(true)) return false;
 
-    return mqPublish(s_topicEvent,
-                     mqBuildEventJson(0, String("MQTT test publish")),
-                     false);
+    bool ok = mqPublish(s_topicEvent,
+                        mqBuildEventJson(0, String("MQTT test publish")),
+                        false);
+
+    // Если публикация в настройках выключена — штатно закрываем
+    // тестовую сессию, чтобы mqttLoop() не делал лишних действий.
+    if (!s_cfg.mqEnable) {
+        mqPublish(s_topicAvail, MQ_LWT_OFFLINE, true);
+        s_mqtt->disconnect();
+        s_online = false;
+    }
+
+    return ok;
 }
 
 //--------------------------------------------------------------
