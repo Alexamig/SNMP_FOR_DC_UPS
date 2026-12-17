@@ -324,8 +324,9 @@ static String formatHtmlMessage(const String &headerHtml,
 //--------------------------------------------------------------
 // Отправка письма
 //--------------------------------------------------------------
-static bool smtpSendMail(const String &subject, const String &htmlBody) {
-    if (!s_ready) return false;
+static bool smtpSendMail(const String &subject, const String &htmlBody,
+                         bool force = false) {
+    if (!force && !s_ready) return false;
 
     WiFiClientSecure client;
     client.setInsecure();
@@ -758,7 +759,14 @@ void emailQueueBootReport() {
 // R10.6: тест — 🧪 ✅, 10 строк.
 //--------------------------------------------------------------
 bool emailSendTest() {
-    if (!s_ready) return false;
+    // Разрешаем отправку теста, если заполнены SMTP-настройки,
+    // даже когда глобальный флаг emEnable выключен.
+    if (s_cfg.emSmtpHost.length() == 0 ||
+        s_cfg.emUser.length() == 0 ||
+        s_cfg.emPass.length() == 0 ||
+        s_cfg.emTo.length() == 0) {
+        return false;
+    }
 
     String lang = s_cfg.uiLang;
     String title = i18n("test_link", lang);
@@ -770,7 +778,7 @@ bool emailSendTest() {
 
     String html = formatHtmlMessage(header, "#3ecb6e", lang, 0, EVT_RES_OK);
     String subject = header;
-    return smtpSendMail(subject, html);
+    return smtpSendMail(subject, html, true);
 }
 
 //--------------------------------------------------------------
